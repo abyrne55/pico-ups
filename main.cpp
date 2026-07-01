@@ -181,7 +181,9 @@ static void led_task() {
     bool alrm1 = gpio_get(PIN_ALRM1);
     bool alrm2 = gpio_get(PIN_ALRM2);
 
-    if (alrm1 || alrm2) {
+    if ((alrm1 || alrm2) && buzzer_alarm_ctrl == AlarmControl::Muted) {
+        put_pixel(urgb(32, 0, 32));
+    } else if (alrm1 || alrm2) {
         put_pixel(urgb(32, 0, 0));
     } else {
         put_pixel(urgb(0, 32, 0));
