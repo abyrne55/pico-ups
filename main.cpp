@@ -94,6 +94,7 @@ static void buzzer_task() {
     buzzer_active = should_buzz;
 
     if (should_buzz) {
+        // 15s cycle: 1s on, 1s off, 1s on, 1s off, 1s on, 10s off
         uint32_t t = (board_millis() - buzzer_cycle_start) % 15000;
         bool on = (t < 1000) || (t >= 2000 && t < 3000) || (t >= 4000 && t < 5000);
         buzzer_set_output(on);
@@ -104,12 +105,12 @@ static void buzzer_task() {
 
 static void on_host_command(uint8_t report_id) {
     cdc_printf("[%lu] host SET_REPORT id=%u", board_millis(), report_id);
-    if (report_id == 18) {
+    if (report_id == 18) { // DelayBeforeShutdown
         cdc_printf(" delay_before_shutdown=%d", hid_ups.delay_before_shutdown());
         if (hid_ups.delay_before_shutdown() > 0)
             hid_ups.status.shutdown_imminent = 1;
     }
-    if (report_id == 20) {
+    if (report_id == 20) { // AudibleAlarmControl
         buzzer_alarm_ctrl = hid_ups.audible_alarm_control();
         bool alarm_active = gpio_get(PIN_ALRM1) || gpio_get(PIN_ALRM2);
         if (buzzer_alarm_ctrl == AlarmControl::Muted && !alarm_active) {
