@@ -12,9 +12,12 @@
 
 // GP0: DRDN20-12 ALRM1 relay output (NO relay, high = alarm)
 // GP1: DRDN20-12 ALRM2 relay output (NO relay, high = alarm)
+// GP9: Mute button (active high, directly or via NO relay)
+// GP10: Buzzer output (active high)
 // GP16: WS2812 LED (onboard Waveshare RP2040-One)
 static constexpr uint PIN_ALRM1 = 0;
 static constexpr uint PIN_ALRM2 = 1;
+static constexpr uint PIN_MUTE = 9;
 static constexpr uint PIN_WS2812 = 16;
 static constexpr uint PIN_BUZZER = 10;
 static constexpr bool BUZZER_PASSIVE = false;
@@ -24,6 +27,7 @@ static AlarmControl buzzer_alarm_ctrl = AlarmControl::Enabled;
 static uint32_t buzzer_cycle_start = 0;
 static bool buzzer_active = false;
 static bool buzzer_alarm_was_active = false;
+static bool mute_btn_prev = false;
 static uint buzzer_pwm_slice;
 static uint buzzer_pwm_chan;
 static uint16_t buzzer_pwm_half;
@@ -73,6 +77,14 @@ static void buzzer_task() {
         cdc_printf("[%lu] buzzer: muted->enabled (alarm cleared)\r\n", board_millis());
     }
     buzzer_alarm_was_active = alarm_active;
+
+    bool mute_btn = gpio_get(PIN_MUTE);
+    if (mute_btn && !mute_btn_prev && alarm_active && buzzer_alarm_ctrl == AlarmControl::Enabled) {
+        buzzer_alarm_ctrl = AlarmControl::Muted;
+        hid_ups.set_audible_alarm_control(AlarmControl::Muted);
+        cdc_printf("[%lu] buzzer: mute button pressed\r\n", board_millis());
+    }
+    mute_btn_prev = mute_btn;
 
     bool should_buzz = alarm_active && buzzer_alarm_ctrl == AlarmControl::Enabled;
 
@@ -200,6 +212,10 @@ int main() {
     gpio_init(PIN_ALRM2);
     gpio_set_dir(PIN_ALRM2, GPIO_IN);
     gpio_pull_down(PIN_ALRM2);
+
+    gpio_init(PIN_MUTE);
+    gpio_set_dir(PIN_MUTE, GPIO_IN);
+    gpio_pull_down(PIN_MUTE);
 
     uint offset = pio_add_program(pio, &ws2812_program);
     ws2812_program_init(pio, sm, offset, PIN_WS2812, 800000, false);
