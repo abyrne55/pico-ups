@@ -49,7 +49,7 @@ make -j$(nproc)
 Debug output is available on `/dev/ttyACM0`:
 
 ```bash
-picocom /dev/ttyACM0 --noreset
+picocom --imap lfcrlf --noreset /dev/ttyACM0
 ```
 
 Prints a heartbeat every 10 seconds and logs alarm state changes.
