@@ -17,7 +17,8 @@ pico_generate_pio_header(pico_ups ${CMAKE_CURRENT_LIST_DIR}/ws2812.pio)
 
 target_link_libraries(pico_ups
     pico_hid_ups
-    hardware_pio)
+    hardware_pio
+    hardware_pwm)
 
 # Library owns USB descriptors — do NOT enable stdio_usb
 pico_enable_stdio_uart(pico_ups 0)

@@ -3,6 +3,8 @@
 #include "tusb.h"
 #include "hardware/gpio.h"
 #include "hardware/pio.h"
+#include "hardware/pwm.h"
+#include "hardware/clocks.h"
 #include "ws2812.pio.h"
 #include <cstdio>
 #include <cstdarg>
@@ -14,6 +16,17 @@
 static constexpr uint PIN_ALRM1 = 0;
 static constexpr uint PIN_ALRM2 = 1;
 static constexpr uint PIN_WS2812 = 16;
+static constexpr uint PIN_BUZZER = 10;
+static constexpr bool BUZZER_PASSIVE = false;
+static constexpr float BUZZER_TONE_HZ = 4000.0f;
+
+static AlarmControl buzzer_alarm_ctrl = AlarmControl::Enabled;
+static uint32_t buzzer_cycle_start = 0;
+static bool buzzer_active = false;
+static bool buzzer_alarm_was_active = false;
+static uint buzzer_pwm_slice;
+static uint buzzer_pwm_chan;
+static uint16_t buzzer_pwm_half;
 
 static PIO pio = pio0;
 static uint sm = 0;
@@ -41,12 +54,60 @@ static void cdc_printf(const char *fmt, ...) {
     }
 }
 
+static void buzzer_set_output(bool on) {
+    if constexpr (BUZZER_PASSIVE) {
+        pwm_set_chan_level(buzzer_pwm_slice, buzzer_pwm_chan, on ? buzzer_pwm_half : 0);
+    } else {
+        gpio_put(PIN_BUZZER, on);
+    }
+}
+
+static void buzzer_task() {
+    bool alrm1 = gpio_get(PIN_ALRM1);
+    bool alrm2 = gpio_get(PIN_ALRM2);
+    bool alarm_active = alrm1 || alrm2;
+
+    if (!alarm_active && buzzer_alarm_was_active && buzzer_alarm_ctrl == AlarmControl::Muted) {
+        buzzer_alarm_ctrl = AlarmControl::Enabled;
+        hid_ups.set_audible_alarm_control(AlarmControl::Enabled);
+        cdc_printf("[%lu] buzzer: muted->enabled (alarm cleared)\r\n", board_millis());
+    }
+    buzzer_alarm_was_active = alarm_active;
+
+    bool should_buzz = alarm_active && buzzer_alarm_ctrl == AlarmControl::Enabled;
+
+    if (should_buzz && !buzzer_active) {
+        buzzer_cycle_start = board_millis();
+    }
+    buzzer_active = should_buzz;
+
+    if (should_buzz) {
+        uint32_t t = (board_millis() - buzzer_cycle_start) % 15000;
+        bool on = (t < 1000) || (t >= 2000 && t < 3000) || (t >= 4000 && t < 5000);
+        buzzer_set_output(on);
+    } else {
+        buzzer_set_output(false);
+    }
+}
+
 static void on_host_command(uint8_t report_id) {
     cdc_printf("[%lu] host SET_REPORT id=%u", board_millis(), report_id);
     if (report_id == 18) {
         cdc_printf(" delay_before_shutdown=%d", hid_ups.delay_before_shutdown());
         if (hid_ups.delay_before_shutdown() > 0)
             hid_ups.status.shutdown_imminent = 1;
+    }
+    if (report_id == 20) {
+        buzzer_alarm_ctrl = hid_ups.audible_alarm_control();
+        bool alarm_active = gpio_get(PIN_ALRM1) || gpio_get(PIN_ALRM2);
+        if (buzzer_alarm_ctrl == AlarmControl::Muted && !alarm_active) {
+            buzzer_alarm_ctrl = AlarmControl::Enabled;
+            hid_ups.set_audible_alarm_control(AlarmControl::Enabled);
+        }
+        const char *name = buzzer_alarm_ctrl == AlarmControl::Disabled ? "disabled"
+                         : buzzer_alarm_ctrl == AlarmControl::Enabled  ? "enabled"
+                                                                      : "muted";
+        cdc_printf(" audible_alarm=%s", name);
     }
     cdc_printf("\r\n");
 }
@@ -141,6 +202,21 @@ int main() {
     uint offset = pio_add_program(pio, &ws2812_program);
     ws2812_program_init(pio, sm, offset, PIN_WS2812, 800000, false);
 
+    if constexpr (BUZZER_PASSIVE) {
+        gpio_set_function(PIN_BUZZER, GPIO_FUNC_PWM);
+        buzzer_pwm_slice = pwm_gpio_to_slice_num(PIN_BUZZER);
+        buzzer_pwm_chan = pwm_gpio_to_channel(PIN_BUZZER);
+        uint32_t wrap = static_cast<uint32_t>(clock_get_hz(clk_sys) / BUZZER_TONE_HZ) - 1;
+        pwm_set_wrap(buzzer_pwm_slice, static_cast<uint16_t>(wrap));
+        buzzer_pwm_half = static_cast<uint16_t>((wrap + 1) / 2);
+        pwm_set_chan_level(buzzer_pwm_slice, buzzer_pwm_chan, 0);
+        pwm_set_enabled(buzzer_pwm_slice, true);
+    } else {
+        gpio_init(PIN_BUZZER);
+        gpio_set_dir(PIN_BUZZER, GPIO_OUT);
+        gpio_put(PIN_BUZZER, 0);
+    }
+
     hid_ups.begin();
     hid_ups.on_set_report(on_host_command);
 
@@ -150,6 +226,7 @@ int main() {
         tud_task();
         ups_task();
         led_task();
+        buzzer_task();
     }
 
     return 0;
